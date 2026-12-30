@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{.venv,venv,tests,.pytest_cache,.runtime_uploads,.git,Dockerfile,.dockerignore,requirements-dev.txt,pyproject.toml,README.md}/**"
+    }
+  },
+  "routes": [
+    {
+      "source": "/(.*)",
+      "destination": "/api/index"
+    }
+  ]
+}

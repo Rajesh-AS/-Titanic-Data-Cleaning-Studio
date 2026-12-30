@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/styles.css') }}" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="/">
+        <span class="brand-badge">DS</span>
+        <span>
+          <strong>{{ app_name }}</strong>
+          <small>Mini Project 1 &middot; Kaggle Titanic Pipeline</small>
+        </span>
+      </a>
+      <div class="topbar-meta">
+        <span class="pill">v{{ version }}</span>
+        <a class="pill pill-link" href="/health" target="_blank" rel="noopener">Health</a>
+        <a class="pill pill-link" href="/docs" target="_blank" rel="noopener">API Docs</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>Powered by Pandas, NumPy, scikit-learn, Matplotlib, Seaborn &amp; FastAPI</span>
+      <span>Max upload size: {{ max_upload_mb | default(5) }} MB</span>
+    </div>
+  </footer>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

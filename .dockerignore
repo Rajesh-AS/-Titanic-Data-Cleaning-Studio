@@ -1,0 +1,33 @@
+# Python caches and virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Local runtime state and secrets
+.env
+.env.*
+!.env.example
+.runtime_uploads/
+
+# Tests and IDE metadata
+tests/
+.vscode/
+.idea/
+.git/
+.gitignore
+
+# OS files and docs not needed in runtime image
+.DS_Store
+Thumbs.db
+README.md
+pyproject.toml
+requirements-dev.txt

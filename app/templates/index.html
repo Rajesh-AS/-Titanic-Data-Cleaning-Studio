@@ -1,0 +1,426 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="hero">
+  <div>
+    <h1>Titanic Survival Prediction &ndash; Data Cleaning Studio</h1>
+    <p class="hero-subtitle">
+      Inspect raw data with <code>.info()</code> and <code>.describe()</code>, audit and impute missing values,
+      encode <code>Sex</code> (<code>LabelEncoder</code>) and <code>Embarked</code> (<code>OneHotEncoder</code>),
+      visualize the <code>Age</code> distribution, and export a clean CSV.
+    </p>
+  </div>
+  {% if result %}
+  <div class="hero-actions">
+    <a
+      class="btn btn-primary"
+      href="/download?dataset_id={{ dataset_id }}&amp;strategy={{ strategy }}&amp;cabin_strategy={{ cabin_strategy }}&amp;drop_originals={{ 'true' if drop_originals else 'false' }}"
+    >
+      Download Cleaned CSV
+    </a>
+    <a
+      class="btn btn-secondary"
+      href="/chart?dataset_id={{ dataset_id }}&amp;strategy={{ strategy }}&amp;cabin_strategy={{ cabin_strategy }}&amp;drop_originals={{ 'true' if drop_originals else 'false' }}"
+      target="_blank"
+      rel="noopener"
+    >
+      Open Chart PNG
+    </a>
+  </div>
+  {% endif %}
+</section>
+
+{% if error_message %}
+<div class="alert alert-error" role="alert">
+  <strong>Validation Error:</strong> {{ error_message }}
+</div>
+{% endif %}
+
+<section class="card">
+  <div class="card-header">
+    <h2>1. Dataset Source &amp; Cleaning Configuration</h2>
+    <span class="badge badge-neutral">Active: {{ dataset_name }}</span>
+  </div>
+  <form action="/process" method="post" enctype="multipart/form-data" class="config-form">
+    <input type="hidden" name="dataset_id" value="{{ dataset_id }}" />
+
+    <div class="form-grid">
+      <div class="form-group">
+        <label for="file">Upload Custom Titanic CSV <span class="muted">(optional, max {{ max_upload_mb }} MB)</span></label>
+        <input id="file" name="file" type="file" accept=".csv,text/csv" class="file-input" />
+        <small class="hint">Required columns: <code>Age</code>, <code>Sex</code>, <code>Embarked</code>. Optional: <code>Fare</code>, <code>Cabin</code>, <code>Survived</code>.</small>
+      </div>
+
+      <div class="form-group">
+        <label for="strategy">Numeric Imputation (<code>Age</code> &amp; <code>Fare</code>)</label>
+        <select id="strategy" name="strategy" class="select-input">
+          <option value="median" {% if strategy == "median" %}selected{% endif %}>Median (recommended &mdash; robust to skew)</option>
+          <option value="mean" {% if strategy == "mean" %}selected{% endif %}>Mean (arithmetic average)</option>
+        </select>
+        <small class="hint"><code>Embarked</code> and missing <code>Sex</code> always use mode imputation.</small>
+      </div>
+
+      <div class="form-group">
+        <label for="cabin_strategy">Sparse <code>Cabin</code> Column Strategy</label>
+        <select id="cabin_strategy" name="cabin_strategy" class="select-input">
+          <option value="drop" {% if cabin_strategy == "drop" %}selected{% endif %}>Drop Cabin column (default)</option>
+          <option value="fill_unknown" {% if cabin_strategy == "fill_unknown" %}selected{% endif %}>Fill missing with "Unknown" + add HasCabin flag</option>
+          <option value="keep" {% if cabin_strategy == "keep" %}selected{% endif %}>Keep Cabin unchanged</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="form-footer">
+      <label class="checkbox-label">
+        <input type="checkbox" name="drop_originals" value="true" {% if drop_originals %}checked{% endif %} />
+        <span>Drop original raw <code>Sex</code> and <code>Embarked</code> columns after encoding</span>
+      </label>
+
+      <div class="actions-row">
+        {% if default_dataset_available %}
+        <button type="submit" name="source" value="sample" class="btn btn-secondary">
+          Load Built-in Titanic CSV
+        </button>
+        {% endif %}
+        <button type="submit" name="source" value="current" class="btn btn-primary">
+          Apply / Upload &amp; Clean
+        </button>
+      </div>
+    </div>
+  </form>
+</section>
+
+{% if result %}
+<section class="kpi-grid" aria-label="Dataset metrics">
+  <div class="kpi-card">
+    <span class="kpi-label">Rows</span>
+    <strong class="kpi-value">{{ "{:,}".format(result.raw_summary.row_count) }}</strong>
+    <span class="kpi-note">{{ result.raw_summary.duplicate_rows }} duplicate row(s)</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Columns</span>
+    <strong class="kpi-value">{{ result.raw_summary.col_count }} &rarr; {{ result.cleaned_summary.col_count }}</strong>
+    <span class="kpi-note">After imputation &amp; encoding</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Missing Cells</span>
+    <strong class="kpi-value">{{ "{:,}".format(result.raw_summary.total_missing) }} &rarr; {{ "{:,}".format(result.cleaned_summary.total_missing) }}</strong>
+    <span class="kpi-note">Across all columns</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Age Fill ({{ strategy | title }})</span>
+    <strong class="kpi-value">{{ "%.2f"|format(result.age_fill_value) }}</strong>
+    <span class="kpi-note">Mean {{ "%.2f"|format(result.age_mean_raw) }} &middot; Median {{ "%.2f"|format(result.age_median_raw) }} &middot; {{ result.age_missing_count }} filled</span>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-header">
+    <h2>2. Missing Value Detection &amp; Imputation Audit</h2>
+    <span class="badge {% if result.cleaned_summary.total_missing == 0 %}badge-success{% else %}badge-warn{% endif %}">
+      {{ result.cleaned_summary.total_missing }} missing after cleaning
+    </span>
+  </div>
+
+  <div class="two-col">
+    <div>
+      <h3 class="subhead">Before Cleaning (Per Column)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Column</th>
+              <th>Type</th>
+              <th>Missing</th>
+              <th>Share</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in result.raw_summary.missing_reports %}
+            <tr>
+              <td><code>{{ item.column }}</code></td>
+              <td class="muted">{{ item.dtype }}</td>
+              <td>
+                {% if item.missing_count > 0 %}
+                <span class="badge badge-warn">{{ item.missing_count }}</span>
+                {% else %}
+                <span class="badge badge-success">0</span>
+                {% endif %}
+              </td>
+              <td class="bar-cell">
+                <div class="bar-track">
+                  <div class="bar-fill {% if item.missing_pct > 50 %}bar-danger{% elif item.missing_pct > 0 %}bar-warn{% else %}bar-ok{% endif %}" style="width: {{ item.missing_pct }}%;"></div>
+                </div>
+                <span class="bar-text">{{ "%.2f"|format(item.missing_pct) }}%</span>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div>
+      <h3 class="subhead">Actions Applied</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Column</th>
+              <th>Strategy</th>
+              <th>Fill Value</th>
+              <th>Filled</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for action in result.imputation_actions %}
+            <tr>
+              <td><code>{{ action.column }}</code></td>
+              <td><span class="badge badge-neutral">{{ action.strategy }}</span></td>
+              <td><code>{{ action.fill_value }}</code></td>
+              <td>{{ action.missing_filled_count }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-header">
+    <h2>3. Categorical Encoding Summary</h2>
+    <span class="badge badge-info">scikit-learn</span>
+  </div>
+  <div class="two-col">
+    <div class="encoding-box">
+      <h3 class="subhead"><code>LabelEncoder</code> &rarr; <code>{{ result.encoding_summary.sex_column }}</code></h3>
+      <p class="muted">Maps each distinct category in <code>Sex</code> to a deterministic integer label.</p>
+      <div class="chip-grid">
+        {% for label, code in result.encoding_summary.sex_mapping.items() %}
+        <div class="mapping-chip">
+          <code>{{ label }}</code>
+          <span>&rarr;</span>
+          <strong>{{ code }}</strong>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="encoding-box">
+      <h3 class="subhead"><code>OneHotEncoder</code> &rarr; <code>Embarked</code></h3>
+      <p class="muted">Expands nominal port categories into binary indicator columns (<code>0</code>/<code>1</code>).</p>
+      <div class="chip-grid">
+        {% for col in result.encoding_summary.embarked_columns %}
+        <div class="mapping-chip">
+          <code>{{ col }}</code>
+          <span class="muted">int (0/1)</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-header">
+    <h2>4. Age Distribution Visualization</h2>
+    <span class="badge badge-info">Matplotlib &amp; Seaborn</span>
+  </div>
+  <figure class="chart-frame">
+    <img
+      src="data:image/png;base64,{{ result.chart_base64 }}"
+      alt="Age distribution histogram and KDE comparing raw and imputed Titanic data"
+      class="chart-img"
+    />
+    <figcaption class="muted">
+      Left: raw vs. {{ strategy }}-imputed <code>Age</code> distribution with KDE curve and imputed value marker ({{ "%.2f"|format(result.age_fill_value) }} years).
+      Right: survival breakdown when <code>Survived</code> is present, or raw vs. imputed boxplot comparison otherwise.
+    </figcaption>
+  </figure>
+</section>
+
+<section class="card">
+  <div class="card-header">
+    <h2>5. Pandas <code>.info()</code> &amp; <code>.describe()</code> Summary</h2>
+    <div class="tab-bar" role="tablist">
+      <button type="button" class="tab-btn active" data-tab-group="summary" data-tab="raw-summary">Raw Dataset</button>
+      <button type="button" class="tab-btn" data-tab-group="summary" data-tab="clean-summary">Cleaned Dataset</button>
+    </div>
+  </div>
+
+  <div class="tab-panel active" data-panel-group="summary" data-panel="raw-summary">
+    <h3 class="subhead">Raw <code>df.info()</code></h3>
+    <pre class="info-pre">{{ result.raw_summary.info_text }}</pre>
+
+    {% if result.raw_summary.numeric_describe_rows %}
+    <h3 class="subhead">Raw <code>df.describe()</code> (Numeric)</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            {% for col in result.raw_summary.numeric_describe_columns %}
+            <th>{{ col }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in result.raw_summary.numeric_describe_rows %}
+          <tr>
+            {% for col in result.raw_summary.numeric_describe_columns %}
+            <td{% if loop.first %} class="stat-col"{% endif %}>{{ row[col] }}</td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+
+    {% if result.raw_summary.categorical_describe_rows %}
+    <h3 class="subhead">Raw <code>df.describe(include="all")</code> (Categorical / Object)</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            {% for col in result.raw_summary.categorical_describe_columns %}
+            <th>{{ col }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in result.raw_summary.categorical_describe_rows %}
+          <tr>
+            {% for col in result.raw_summary.categorical_describe_columns %}
+            <td{% if loop.first %} class="stat-col"{% endif %}>{{ row[col] }}</td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="tab-panel" data-panel-group="summary" data-panel="clean-summary">
+    <h3 class="subhead">Cleaned <code>df.info()</code></h3>
+    <pre class="info-pre">{{ result.cleaned_summary.info_text }}</pre>
+
+    {% if result.cleaned_summary.numeric_describe_rows %}
+    <h3 class="subhead">Cleaned <code>df.describe()</code> (Numeric)</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            {% for col in result.cleaned_summary.numeric_describe_columns %}
+            <th>{{ col }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in result.cleaned_summary.numeric_describe_rows %}
+          <tr>
+            {% for col in result.cleaned_summary.numeric_describe_columns %}
+            <td{% if loop.first %} class="stat-col"{% endif %}>{{ row[col] }}</td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-header">
+    <h2>6. Data Preview (Top 12 Rows)</h2>
+    <div class="tab-bar" role="tablist">
+      <button type="button" class="tab-btn active" data-tab-group="preview" data-tab="clean-preview">Cleaned</button>
+      <button type="button" class="tab-btn" data-tab-group="preview" data-tab="raw-preview">Raw</button>
+    </div>
+  </div>
+
+  <div class="tab-panel active" data-panel-group="preview" data-panel="clean-preview">
+    <div class="table-wrap">
+      <table class="compact">
+        <thead>
+          <tr>
+            {% for col in result.cleaned_preview_columns %}
+            <th class="{% if col == 'Sex_encoded' or col.startswith('Embarked_') or col == 'HasCabin' %}col-highlight{% endif %}">
+              {{ col }}
+            </th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in result.cleaned_preview_rows %}
+          <tr>
+            {% for col in result.cleaned_preview_columns %}
+            <td class="{% if col == 'Sex_encoded' or col.startswith('Embarked_') or col == 'HasCabin' %}cell-highlight{% endif %}">
+              {{ row[col] }}
+            </td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="tab-panel" data-panel-group="preview" data-panel="raw-preview">
+    <div class="table-wrap">
+      <table class="compact">
+        <thead>
+          <tr>
+            {% for col in result.raw_preview_columns %}
+            <th>{{ col }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in result.raw_preview_rows %}
+          <tr>
+            {% for col in result.raw_preview_columns %}
+            <td>{{ row[col] }}</td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="export-bar">
+    <div>
+      <strong>Ready to export?</strong>
+      <span class="muted">Includes all {{ "{:,}".format(result.cleaned_summary.row_count) }} rows and {{ result.cleaned_summary.col_count }} columns.</span>
+    </div>
+    <a
+      class="btn btn-primary"
+      href="/download?dataset_id={{ dataset_id }}&amp;strategy={{ strategy }}&amp;cabin_strategy={{ cabin_strategy }}&amp;drop_originals={{ 'true' if drop_originals else 'false' }}"
+    >
+      Download Cleaned CSV
+    </a>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const group = btn.dataset.tabGroup;
+      const target = btn.dataset.tab;
+      document.querySelectorAll(`.tab-btn[data-tab-group="${group}"]`).forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      document.querySelectorAll(`.tab-panel[data-panel-group="${group}"]`).forEach((panel) => {
+        panel.classList.toggle('active', panel.dataset.panel === target);
+      });
+    });
+  });
+</script>
+{% endblock %}
